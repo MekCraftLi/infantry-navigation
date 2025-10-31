@@ -1,0 +1,84 @@
+/******************************** Copyright (c) ***************************************
+**
+**
+**
+**---------------------------------File Info-------------------------------------------
+** @file:               bsp_ImgTmnLink_driver.c
+** @author:             Li JiaHao
+** @date:               2024-10-05
+** @version:            V0.0
+** @brief:
+**
+**-------------------------------------------------------------------------------------
+** @modified:
+** @version:            V0.0
+** @author:             Li JiaHao
+** @date:               2024-10-05
+** @note:
+**-------------------------------------------------------------------------------------
+** @copyright:
+**************************************************************************************/
+
+
+
+/************************************头文件*******************************************/
+#include "bsp_ImgTmnLink_driver.h"
+#include <stdio.h>
+#include <string.h>
+/************************************宏定义*******************************************/
+
+/***********************************数据声明******************************************/
+
+/***********************************函数声明******************************************/
+int8_t bsp_ImgTmnLink_driver_read(ImgLink_rx_array_t ImgLinkRxBuffer, ImgLinkCommand_t* ImgLinkData);
+
+/***********************************全局变量******************************************/
+
+/***********************************函数定义******************************************/
+
+int8_t bsp_ImgTmnLink_driver_init(void* p_container, int8_t (*pf_usart_init)(void), int8_t (*pf_usart_deinit)(void)) {
+    bsp_ImgTmnLink_driver_t* p_ImgTmnLinkDriver = p_container;
+    // usart drive
+
+    if (pf_usart_init == NULL || pf_usart_deinit == NULL) {
+
+        return 0;
+    }
+
+    p_ImgTmnLinkDriver->usartInterface.pf_init   = pf_usart_init;
+    p_ImgTmnLinkDriver->usartInterface.pf_deinit = pf_usart_deinit;
+
+    p_ImgTmnLinkDriver->pf_init = bsp_ImgTmnLink_driver_init;
+
+    p_ImgTmnLinkDriver->pf_read = bsp_ImgTmnLink_driver_read;
+
+    p_ImgTmnLinkDriver->usartInterface.pf_init();
+
+    return 0;
+}
+
+int8_t bsp_ImgTmnLink_driver_read(ImgLink_rx_array_t ImgLinkRxBuffer, ImgLinkCommand_t* ImgLinkData) {
+    // 将缓冲区的数据复制到结构体中去
+    ImgLinkBufTypeDef imgBuf;
+    memcpy(&imgBuf, ImgLinkRxBuffer, ImgLink_RxMessLen);
+
+    ImgLinkData->ctrlStickHrznR = imgBuf.ch0 - 1024;
+    ImgLinkData->ctrlStickVrtR  = imgBuf.ch1 - 1024;
+    ImgLinkData->ctrlStickHrznL = imgBuf.ch3 - 1024;
+    ImgLinkData->ctrlStickVrtL  = imgBuf.ch2 - 1024;
+    ImgLinkData->gear           = imgBuf.gear;
+    ImgLinkData->pause          = imgBuf.pause;
+    ImgLinkData->func           = imgBuf.func;
+    ImgLinkData->rev            = imgBuf.rev;
+    ImgLinkData->dial           = imgBuf.dail - 1024;
+    ImgLinkData->trigger        = imgBuf.trigger;
+    ImgLinkData->axisX          = imgBuf.mouseX;
+    ImgLinkData->axisY          = imgBuf.mouseY;
+    ImgLinkData->axisZ          = imgBuf.scroll;
+    ImgLinkData->btnL           = imgBuf.leftBtn;
+    ImgLinkData->btnR           = imgBuf.rightBtn;
+    ImgLinkData->btnM           = imgBuf.midBtn;
+    ImgLinkData->key.keyByte    = imgBuf.key.keyByte;
+
+    return 0;
+}

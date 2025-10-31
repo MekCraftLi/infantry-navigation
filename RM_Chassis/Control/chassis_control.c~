@@ -1,0 +1,815 @@
+/******************************** Copyright (c)
+****************************************
+**
+**
+**
+**---------------------------------File
+*Info-------------------------------------------
+** @file:               chassis_control.c
+** @author:             李文浩
+** @date:               2025-04-21
+** @version:            V1.0
+** @brief:
+**
+**-------------------------------------------------------------------------------------
+** @copyright:
+**************************************************************************************/
+
+
+
+/************************************头文件*******************************************/
+#include "chassis_control.h"
+
+
+/************************************宏定义*******************************************/
+
+
+
+/***********************************数据声明******************************************/
+
+
+
+/***********************************函数声明******************************************/
+
+
+
+/***********************************全局变量******************************************/
+
+
+
+/***********************************函数定义******************************************/
+
+// 只做单纯的控制，不与其他文件耦合
+
+/*******************************用户数据定义************************************/
+
+/***********************************接口赋值************************************/
+
+/*******************************************************************************/
+void speedRamp_init(speedControl_t* speedRampVX, speedControl_t* speedRampVY, speedControl_t* speedRampWZ) {
+    speedRampVX->addSpeedEnFlag    = CHASSIS_VX_SPEED_ADD_EN;
+    speedRampVX->reduceSpeedEnFlag = CHASSIS_VX_SPEED_RED_EN;
+    speedRampVY->addSpeedEnFlag    = CHASSIS_VY_SPEED_ADD_EN;
+    speedRampVY->reduceSpeedEnFlag = CHASSIS_VY_SPEED_RED_EN;
+    speedRampWZ->addSpeedEnFlag    = CHASSIS_WZ_SPEED_ADD_EN;
+    speedRampWZ->reduceSpeedEnFlag = CHASSIS_WZ_SPEED_RED_EN;
+
+    speedRampVX->target_Limit  = CHASSIS_VX_SPEED_LIMIT;
+    speedRampVX->target_add    = CHASSIS_VX_SPEED_ADD;
+    speedRampVX->target_reduce = CHASSIS_VX_SPEED_REDUCE;
+    speedRampVY->target_Limit  = CHASSIS_VY_SPEED_LIMIT;
+    speedRampVY->target_add    = CHASSIS_VY_SPEED_ADD;
+    speedRampVY->target_reduce = CHASSIS_VY_SPEED_REDUCE;
+    speedRampWZ->target_Limit  = CHASSIS_WZ_SPEED_LIMIT;
+    speedRampWZ->target_add    = CHASSIS_WZ_SPEED_ADD;
+    speedRampWZ->target_reduce = CHASSIS_WZ_SPEED_REDUCE;
+
+    ramp_init(&speedRampVX->Ramp, ((float)CHASSIS_TASK_DELAY_TIME / 1000.0f), CHASSIS_VX_SPEED_LIMIT,
+              -CHASSIS_VX_SPEED_LIMIT);
+    ramp_init(&speedRampVY->Ramp, ((float)CHASSIS_TASK_DELAY_TIME / 1000.0f), CHASSIS_VY_SPEED_LIMIT,
+              -CHASSIS_VY_SPEED_LIMIT);
+    ramp_init(&speedRampWZ->Ramp, ((float)CHASSIS_TASK_DELAY_TIME / 1000.0f), CHASSIS_WZ_SPEED_LIMIT,
+              -CHASSIS_WZ_SPEED_LIMIT);
+}
+
+void powerRamp_init(PowerRamp_t* PowerRamp) {
+    PowerRamp->powerRampEnFlag   = G_CHASSIS_POWER_EN;
+    PowerRamp->targetPower_Limit = CHASSIS_POWER_LIMIT;
+    PowerRamp->targetPower_add   = G_CHASSIS_POWER_ADD;
+    PowerRamp->targetPower_start = CHASSIS_POWER_START;
+    ramp_init(&PowerRamp->Ramp, ((float)CHASSIS_TASK_DELAY_TIME / 1000.0f), CHASSIS_POWER_LIMIT, 0);
+}
+
+void chassis_function_init(functionControl_t* functionControl) {
+
+    functionControl->speedMatchFlag         = SPEEDMATCHFLAG;
+    functionControl->gyroAngleFixFlag       = GYROANGLEFIXFLAG;
+    functionControl->gravityfeedforwardFlag = GRAVITYFEEDFORWARDFLAG;
+	functionControl->autoGyroFlag = AUTOGYROFLAG;
+	functionControl->dynamicGyroFlag = DYNAMICGRYOFLAG;
+	functionControl->powerLoopFlag = POWERLOOPFLAG;
+}
+/**
+ * @brief 底盘控制初始化
+ *
+ */
+
+void chassis_control_init(chassis_controlData_t* chassis_controlData) {
+    controlData_t* controlData = &chassis_controlData->controlData;
+    for (uint8_t i = 0; i < 4; i++) {
+
+        PID_Init(&controlData->motorDriveSpeedPID[i], MOTOR_DRIVE_SPEED_PID_MAX_OUT, MOTOR_DRIVE_SPEED_PID_MAX_IOUT,
+                 0.0f, MOTOR_DRIVE_SPEED_PID_KP, MOTOR_DRIVE_SPEED_PID_KI, MOTOR_DRIVE_SPEED_PID_KD, 0.0f, 0.0f,
+                 0.00159154943091895335768883763373f, 0.0f, 4, 0x11);
+        PID_Init(&controlData->motorRudderAnglePID[i], MOTOR_RUDDER_ANGLE_PID_MAX_OUT, MOTOR_RUDDER_ANGLE_PID_MAX_IOUT,
+                 0.0f, MOTOR_RUDDER_ANGLE_PID_KP, MOTOR_RUDDER_ANGLE_PID_KI, MOTOR_RUDDER_ANGLE_PID_KD, 0.0f, 0.0f,
+                 0.00159154943091895335768883763373f, 0.0f, 4, 0x11);
+        PID_Init(&controlData->motorRudderSpeedPID[i], MOTOR_RUDDER_SPEED_PID_MAX_OUT, MOTOR_RUDDER_SPEED_PID_MAX_IOUT,
+                 0.0f, MOTOR_RUDDER_SPEED_PID_KP, MOTOR_RUDDER_SPEED_PID_KI, MOTOR_RUDDER_SPEED_PID_KD, 0.0f, 0.0f,
+                 0.00159154943091895335768883763373f, 0.0f, 4, 0x11);
+    }
+
+    PID_Init(&controlData->chassisFollowAnglePID, CHASSIS_FOLLOW_ANGLE_PID_MAX_OUT, CHASSIS_FOLLOW_ANGLE_PID_MAX_IOUT,
+             0.0f, CHASSIS_FOLLOW_ANGLE_PID_KP, CHASSIS_FOLLOW_ANGLE_PID_KI, CHASSIS_FOLLOW_ANGLE_PID_KD, 0.0f, 0.0f,
+             0.00159154943091895335768883763373f, 0.0f, 4, 0x11);
+
+    PID_Init(&controlData->chassisGyroAngleFixPID, 1.2f, 0.2f, 0, 1, 0.06f, 0, 0, 0,
+             0.00159154943091895335768883763373f, 0, 4, 0x11);
+
+    PID_Init(&controlData->powerLoopPID, 20, 20, 0, 1, 0.06f, 0, 0, 0, 0.00159154943091895335768883763373f, 0.0f, 4,
+             0x11);
+#if CHASSIS == RUDDER_CHASSIS
+    chassis_controlData->control_motorData.RudderOffsetEcd[0] = MOTOR_RUDDER_OFFSET_ECD_1;
+    chassis_controlData->control_motorData.RudderOffsetEcd[1] = MOTOR_RUDDER_OFFSET_ECD_2;
+    chassis_controlData->control_motorData.RudderOffsetEcd[2] = MOTOR_RUDDER_OFFSET_ECD_3;
+    chassis_controlData->control_motorData.RudderOffsetEcd[3] = MOTOR_RUDDER_OFFSET_ECD_4;
+#endif
+    chassis_controlData->control_motorData.YawOffsetEcd = MOTOR_YAW_OFFSET_ECD; // 须与云台代码中设置的YAW轴电机中值相同
+    // 速度谐波初始化
+    speedRamp_init(&controlData->speedControl_VX, &controlData->speedControl_VY, &controlData->speedControl_WZ);
+    // 功率斜波
+    powerRamp_init(&controlData->PowerRamp);
+    chassis_function_init(&controlData->functionControl);
+}
+/*******************************************************************************/
+void chassis_mode_update(chassis_mode_e* chassisMode, chassis_ModeUpdateEvents ModeUpdateFlag) {
+    if (ZERO_FORCE_EVENT == ModeUpdateFlag) {
+
+        *chassisMode = CHASSIS_ZERO_FORCE;
+    } else if (FOLLOW_YAW_EVENT == ModeUpdateFlag) // 右中跟随云台
+    {
+        *chassisMode = CHASSIS_FOLLOW_YAW;
+    }
+
+    else if (NO_FOLLOW_YAW_EVENT == ModeUpdateFlag) {
+        *chassisMode = CHASSIS_NO_FOLLOW_YAW;
+
+    } else if (GYRO_EVENT == ModeUpdateFlag) {
+
+        *chassisMode = CHASSIS_GYRO;
+    }
+}
+void chassis_moveState_update(chassisState_t* chassisState, controlData_t controlData, control_imuData_t imuData) {
+    chassis_moveState_e* moveState = &chassisState->moveState;
+    float realVX                   = controlData.realVX;
+    float realVY                   = controlData.realVY;
+
+    const float moveValue_VX = 1.0f;
+    const float moveValue_VY = 1.0f;
+    if (chassisState->moveMode != CHASSIS_GYRO) {
+        if (fabs(realVX) < moveValue_VX && fabs(realVY) < moveValue_VY) {
+            *moveState = CHASSIS_MOVE_STOP;
+        } else if (realVX > moveValue_VX && fabs(realVY) < moveValue_VY) {
+            *moveState = CHASSIS_MOVE_onlyFront;
+        } else if (realVX > moveValue_VX && realVY > moveValue_VY) {
+            *moveState = CHASSIS_MOVE_FrontRight;
+        } else if (realVX > moveValue_VX && realVY < -moveValue_VY) {
+            *moveState = CHASSIS_MOVE_FrontLeft;
+        } else if (realVX < -moveValue_VX && fabs(realVY) < moveValue_VY) {
+            *moveState = CHASSIS_MOVE_onlyBack;
+        } else if (realVX < -moveValue_VX && realVY > moveValue_VY) {
+            *moveState = CHASSIS_MOVE_BackRight;
+        } else if (realVX < -moveValue_VX && realVY < -moveValue_VY) {
+            *moveState = CHASSIS_MOVE_BackLeft;
+        } else if (fabs(realVX) < moveValue_VX && realVY > moveValue_VY) {
+            *moveState = CHASSIS_MOVE_onlyRight;
+
+        } else if (fabs(realVX) < moveValue_VX && realVY < -moveValue_VY) {
+            *moveState = CHASSIS_MOVE_onlyLeft;
+        }
+    } else {
+        if (fabs(realVX) < moveValue_VX && fabs(realVY) < moveValue_VY) {
+            *moveState = CHASSIS_GYRO_STOP;
+        } else if (realVX > moveValue_VX && fabs(realVY) < moveValue_VY) {
+            *moveState = CHASSIS_GYRO_onlyFront;
+        } else if (realVX > moveValue_VX && realVY > moveValue_VY) {
+            *moveState = CHASSIS_GYRO_FrontRight;
+        } else if (realVX > moveValue_VX && realVY < -moveValue_VY) {
+            *moveState = CHASSIS_GYRO_FrontLeft;
+        } else if (realVX < -moveValue_VX && fabs(realVY) < moveValue_VY) {
+            *moveState = CHASSIS_GYRO_onlyBack;
+        } else if (realVX < -moveValue_VX && realVY > moveValue_VY) {
+            *moveState = CHASSIS_GYRO_BackRight;
+        } else if (realVX < -moveValue_VX && realVY < -moveValue_VY) {
+            *moveState = CHASSIS_GYRO_BackLeft;
+        } else if (fabs(realVX) < moveValue_VX && realVY > moveValue_VY) {
+            *moveState = CHASSIS_GYRO_onlyRight;
+
+        } else if (fabs(realVX) < moveValue_VX && realVY < -moveValue_VY) {
+            *moveState = CHASSIS_GYRO_onlyLeft;
+        }
+    }
+}
+void chassis_pose_update(chassisState_t* state, control_imuData_t imuData) {
+    const float poseValue = 0.15f;
+    float poseAngle       = imuData.Angle_Y;
+    float rollAngle       = imuData.Angle_X;
+    // 绕Y轴旋转，Z轴朝向X轴为正
+    if (fabs(poseAngle) <= poseValue) {
+        state->movePose = CHASSIS_FAIL;
+    } else if (poseAngle < -poseValue) {
+        state->movePose = CHASSIS_SLOPE_UP; // 上坡，负方向移动
+    } else if (poseAngle > poseValue) {
+        state->movePose = CHASSIS_SLOPE_DOWN;
+    }
+    if (fabsf(rollAngle) > poseValue) {
+        state->movePose = CHASSIS_SLOPE_ROLL;
+    }
+}
+void chassis_DIRstate_update(chassis_DIRState_e* DIRState, float targetspeed, float realspeed) {
+    float AdjustRealSpeed   = 0.4f; // 真实速度死区
+    float AdjustTargetSpeed = 0.4f; // 目标速度死区
+    if (fabs(realspeed) <= AdjustRealSpeed && fabs(targetspeed) <= AdjustTargetSpeed) {
+        *DIRState = MOVE_STOP;
+    } else if (fabs(realspeed) <= AdjustRealSpeed && targetspeed > AdjustTargetSpeed) {
+        *DIRState = MOVE_ACCEL_POS; // 正方向加速
+    } else if (fabs(realspeed) <= AdjustRealSpeed && targetspeed < -AdjustTargetSpeed) {
+        *DIRState = MOVE_ACCEL_NEG;
+    } else if (realspeed > AdjustRealSpeed && fabs(targetspeed) <= AdjustTargetSpeed) {
+        *DIRState = MOVE_REDUCE_POS;
+    } else if (realspeed < -AdjustRealSpeed && fabs(targetspeed) <= AdjustTargetSpeed) {
+        *DIRState = MOVE_REDUCE_NEG;
+    } else if (realspeed > AdjustRealSpeed && targetspeed > AdjustTargetSpeed) {
+        *DIRState = MOVE_GO_POS;
+    } else if (realspeed < -AdjustRealSpeed && targetspeed < -AdjustTargetSpeed) {
+        *DIRState = MOVE_GO_NEG;
+    } else if (realspeed > AdjustRealSpeed && targetspeed < -AdjustTargetSpeed) {
+        *DIRState = MOVE_REVERSAL_POS;
+    } else if (realspeed < -AdjustRealSpeed && targetspeed > AdjustTargetSpeed) {
+        *DIRState = MOVE_REVERSAL_NEG;
+    }
+}
+
+/**
+ *@brief 底盘状态更新
+ *
+ * @param chassis_controlData
+ */
+void chassis_state_update(chassis_controlData_t* chassis_controlData) {
+
+    // 1. 底盘工作模式更新
+    chassis_mode_update(&chassis_controlData->chassisState.moveMode,
+                        chassis_controlData->control_remoteData.updateModeEvent);
+
+    // 2. 底盘姿态指示更新
+    chassis_pose_update(&chassis_controlData->chassisState, chassis_controlData->control_imuData);
+
+    // 3. 底盘前后平移状态指示更新
+    chassis_DIRstate_update(&chassis_controlData->chassisState.moveFrontBack, chassis_controlData->controlData.targetVX,
+                            chassis_controlData->controlData.realVX);
+
+    // 4. 底盘左右平移状态指示更新
+    chassis_DIRstate_update(&chassis_controlData->chassisState.moveRightLeft, chassis_controlData->controlData.targetVY,
+                            chassis_controlData->controlData.realVY);
+
+    // 5. 底盘整体运动状态指示更新
+    chassis_moveState_update(&chassis_controlData->chassisState, chassis_controlData->controlData,
+                             chassis_controlData->control_imuData);
+}
+/*******************************************************************************/
+static float chassis_speedRamp_set(speedControl_t* speedControl, int8_t moveFlag) {
+    float SpeedValueSet          = 0;
+    speedControl->Ramp.max_value = speedControl->target_Limit;
+    speedControl->Ramp.min_value = -speedControl->target_Limit;
+
+    if (speedControl->addSpeedEnFlag == 1 && moveFlag == 1) {
+        /*开启谐波加速了，并且正在使其运动*/
+        // 正方向
+        if (speedControl->Ramp.out >= 0) {
+            SpeedValueSet = ramp_calc(&speedControl->Ramp, speedControl->target_add);
+        } else {
+            // 向反方向运动突然收到正方向指令
+            SpeedValueSet          = 0;
+            speedControl->Ramp.out = 0;
+        }
+    } else if (speedControl->addSpeedEnFlag == 1 && moveFlag == -1) {
+        // 反方向
+        if (speedControl->Ramp.out <= 0) {
+            SpeedValueSet = ramp_calc(&speedControl->Ramp, -speedControl->target_add);
+        } else {
+            // 向正方向运动突然收到反向指令
+            SpeedValueSet          = 0;
+            speedControl->Ramp.out = 0;
+        }
+    } else if (moveFlag == 0 && speedControl->reduceSpeedEnFlag == 1) {
+        // 刹车
+        if (speedControl->Ramp.out > 0.2f) {
+            SpeedValueSet = ramp_calc(&speedControl->Ramp, -speedControl->target_reduce);
+        } else if (speedControl->Ramp.out < -0.2f) {
+            SpeedValueSet = ramp_calc(&speedControl->Ramp, speedControl->target_reduce);
+        } else {
+            SpeedValueSet          = 0;
+            speedControl->Ramp.out = 0;
+        }
+    } else {
+        /*没开启谐波加速或者减速，运动*/
+        if (moveFlag == 1) {
+            SpeedValueSet = speedControl->Ramp.out = speedControl->target_Limit;
+        } else if (moveFlag == -1) {
+            SpeedValueSet = speedControl->Ramp.out = -speedControl->target_Limit;
+        } else {
+            SpeedValueSet          = 0;
+            speedControl->Ramp.out = 0;
+        }
+    }
+    return SpeedValueSet;
+}
+/**
+ *@brief 设置底盘目标速度
+ */
+void chassis_targetSpeed_get(chassis_controlData_t* chassis_controlData) {
+    control_remoteData_t* remoteData = &chassis_controlData->control_remoteData;
+    controlData_t* controlData       = &chassis_controlData->controlData;
+
+
+    if (chassis_controlData->chassisState.moveMode == CHASSIS_NO_FOLLOW_YAW) {
+        // 考虑遥控器与键盘共同作用
+        controlData->VXValueSet =
+            chassis_speedRamp_set(&controlData->speedControl_VX, remoteData->moveForwaordBackFlag);
+        controlData->VYValueSet = chassis_speedRamp_set(&controlData->speedControl_VY, remoteData->moveRightLeftFlag);
+        controlData->WZValueSet = remoteData->WZValue;
+    } else if (chassis_controlData->chassisState.moveMode == CHASSIS_GYRO) {
+        controlData->VXValueSet =
+            chassis_speedRamp_set(&controlData->speedControl_VX, remoteData->moveForwaordBackFlag);
+        controlData->VYValueSet = chassis_speedRamp_set(&controlData->speedControl_VY, remoteData->moveRightLeftFlag);
+        controlData->WZValueSet = chassis_speedRamp_set(&controlData->speedControl_WZ, remoteData->moveGyroFlag);
+    } else {
+        controlData->VXValueSet =
+            chassis_speedRamp_set(&controlData->speedControl_VX, remoteData->moveForwaordBackFlag);
+        controlData->VYValueSet = chassis_speedRamp_set(&controlData->speedControl_VY, remoteData->moveRightLeftFlag);
+        controlData->WZValueSet = chassis_speedRamp_set(&controlData->speedControl_WZ, remoteData->moveGyroFlag);
+    }
+}
+
+/*******************************************************************************/
+// 功率谐波加速
+void chassis_powerRamp_set(chassis_mode_e moveMode, int8_t moveForwaordBackFlag, int8_t moveRightLeftFlag,
+                           PowerRamp_t* PowerRamp) {
+    static int8_t moveFlag_last = 0;
+    PowerRamp->Ramp.max_value   = PowerRamp->targetPower_Limit;
+
+    if (PowerRamp->powerRampEnFlag == 1 && (moveForwaordBackFlag != 0 || moveRightLeftFlag != 0) &&
+        moveMode != CHASSIS_GYRO) {
+        if (moveForwaordBackFlag == 1 || moveRightLeftFlag == 1) {
+            // 前进指令
+            if (moveFlag_last == 0) {
+                PowerRamp->Ramp.out        = PowerRamp->targetPower_start;
+                PowerRamp->targetPower_set = PowerRamp->targetPower_start;
+            } else {
+                PowerRamp->targetPower_set = ramp_calc(&PowerRamp->Ramp, PowerRamp->targetPower_add);
+            }
+        } else if (moveForwaordBackFlag == -1 || moveRightLeftFlag == -1) {
+            if (moveFlag_last == 0) {
+                PowerRamp->Ramp.out        = PowerRamp->targetPower_start;
+                PowerRamp->targetPower_set = PowerRamp->targetPower_start;
+            } else {
+                PowerRamp->targetPower_set = ramp_calc(&PowerRamp->Ramp, PowerRamp->targetPower_add);
+            }
+        }
+    } else {
+        PowerRamp->targetPower_set = PowerRamp->targetPower_Limit;
+    }
+    moveFlag_last = moveForwaordBackFlag | moveRightLeftFlag;
+}
+// 功率谐波加速
+void chassis_targetpower_set(chassis_controlData_t* chassis_controlData) {
+    chassis_powerRamp_set(
+        chassis_controlData->chassisState.moveMode, chassis_controlData->control_remoteData.moveForwaordBackFlag,
+        chassis_controlData->control_remoteData.moveRightLeftFlag, &chassis_controlData->controlData.PowerRamp);
+}
+
+/*******************************************************************************/
+/**
+ *@brief 全向轮反向计算当前速度
+ *
+ */
+void omni_realSpeed_get(chassis_controlData_t* chassis_controlData) {
+    control_motorData_t* motorData = &chassis_controlData->control_motorData;
+    controlData_t* controlData     = &chassis_controlData->controlData;
+    float RealSpeed_M_S[4];
+
+    /*1.将弧度制/s改为米每秒 M/s*/
+    for (int i = 0; i < 4; i++) {
+        RealSpeed_M_S[i] = motorData->DriveRealSpeed[i] * DRIVE_WHEEL_RADIUS;
+    }
+
+    float k = 1.41421356f; // 根号2
+
+
+    float relativeVX = k * (RealSpeed_M_S[0] - RealSpeed_M_S[1] - RealSpeed_M_S[2] + RealSpeed_M_S[3]) / 4;
+    float relativeVY = k * (-RealSpeed_M_S[0] - RealSpeed_M_S[1] + RealSpeed_M_S[2] + RealSpeed_M_S[3]) / 4;
+
+    controlData->realWZ = (RealSpeed_M_S[0] + RealSpeed_M_S[1] + RealSpeed_M_S[2] + RealSpeed_M_S[3]) / 4;
+
+    float sin_yaw = arm_sin_f32(rad_format(motorData->YawRealAngle));
+    float cos_yaw = arm_cos_f32(rad_format(motorData->YawRealAngle));
+
+    controlData->realVX = cos_yaw * relativeVX + sin_yaw * relativeVY;
+    controlData->realVY = -sin_yaw * relativeVX + cos_yaw * relativeVY;
+}
+
+
+/**
+ *@brief 舵轮反向计算当前速度
+ *
+ */
+void rudder_realSpeed_get(chassis_controlData_t* chassis_controlData) {
+    control_motorData_t* motorData = &chassis_controlData->control_motorData;
+    controlData_t* controlData     = &chassis_controlData->controlData;
+    static float speed_set[4]      = {0.0f, 0.0f, 0.0f, 0.0f};
+    static float angle_compare[4]  = {0.0f, 0.0f, 0.0f, 0.0f};
+    static float speed_compare[4]  = {0.0f, 0.0f, 0.0f, 0.0f};
+    static float wheel_speed_x[4]  = {0.0f, 0.0f, 0.0f, 0.0f};
+    static float wheel_speed_y[4]  = {0.0f, 0.0f, 0.0f, 0.0f};
+    const float chassis_diameter   = sqrtf(powf(CHASSIS_WHEEL_X, 2) + powf(CHASSIS_WHEEL_Y, 2));
+    const float co_cos             = CHASSIS_WHEEL_X / chassis_diameter;
+    const float co_sin             = CHASSIS_WHEEL_Y / chassis_diameter;
+
+    for (uint8_t j = 0; j < 4; j++) {
+        speed_set[j] = motorData->DriveTargetSpeed[j];
+    }
+
+    for (uint8_t i = 0; i < 4; i++) {
+        if (speed_set[i] < 0) // 智能选择了
+        {
+            if (motorData->RudderRealAngle[i] >= 0)
+                angle_compare[i] = motorData->RudderRealAngle[i] - PI;
+
+            else if (motorData->RudderRealAngle[i] < 0)
+                angle_compare[i] = motorData->RudderRealAngle[i] + PI;
+        }
+
+        else // 没有智能选择
+        {
+            angle_compare[i] = motorData->RudderRealAngle[i];
+        }
+
+        speed_compare[i] = fabs(motorData->DriveRealSpeed[i] * DRIVE_WHEEL_RADIUS);
+        wheel_speed_x[i] = speed_compare[i] * arm_cos_f32(-angle_compare[i]);
+        wheel_speed_y[i] = speed_compare[i] * arm_sin_f32(-angle_compare[i]);
+    }
+
+    controlData->realWZ =
+        -((wheel_speed_x[0] - wheel_speed_x[2]) / (2 * co_sin) + (wheel_speed_x[3] - wheel_speed_x[1]) / (2 * co_sin) +
+          (wheel_speed_y[2] - wheel_speed_y[0]) / (2 * co_cos) + (wheel_speed_y[3] - wheel_speed_y[1]) / (2 * co_cos)) /
+        4; // m/s
+    controlData->realWZ /= ((chassis_diameter / 2) * (2 * PI));
+    controlData->realVX = (wheel_speed_x[0] + wheel_speed_x[1] + wheel_speed_x[2] + wheel_speed_x[3] -
+                           2 * WHEEL_CORRECT * (controlData->realWZ) * (co_sin - co_cos)) /
+                          4;
+    controlData->realVY = (wheel_speed_y[0] + wheel_speed_y[1] + wheel_speed_y[2] + wheel_speed_y[3] -
+                           2 * WHEEL_CORRECT * (controlData->realWZ) * (co_sin + co_cos)) /
+                          4;
+}
+
+
+/*******************************************************************************/
+void chassis_gyroAngleFix(controlData_t* controlData, control_motorData_t* motorData, chassisState_t totalState) {
+    float GyroAngleFix =
+        PID_Calculate(&controlData->chassisGyroAngleFixPID, controlData->realVY, controlData->targetVY);
+    if (totalState.moveFrontBack != MOVE_STOP) {
+        if (totalState.moveState == CHASSIS_GYRO_onlyFront) {
+            motorData->YawRealAngle += (GyroAngleFix);
+        } else if (totalState.moveState == CHASSIS_GYRO_onlyBack) {
+            motorData->YawRealAngle -= (GyroAngleFix);
+        }
+    }
+    motorData->YawRealAngle = rad_format(motorData->YawRealAngle - 0.35f);
+}
+
+/**
+ *@brief 底盘移动姿态计算
+ */
+void chassis_targetSpeed_set(chassis_controlData_t* chassis_controlData) {
+    control_motorData_t* motorData = &chassis_controlData->control_motorData;
+    controlData_t* controlData     = &chassis_controlData->controlData;
+    chassisState_t totalState      = chassis_controlData->chassisState;
+    // 底盘无力状态
+    if (totalState.moveMode == CHASSIS_ZERO_FORCE) {
+
+        controlData->targetVX = 0;
+        controlData->targetVY = 0;
+        controlData->targetWZ = 0;
+    }
+    // 底盘不跟随云台（舵步）
+    else if (totalState.moveMode == CHASSIS_NO_FOLLOW_YAW) {
+
+
+        controlData->targetVX = controlData->VXValueSet;
+        controlData->targetVY = controlData->VYValueSet;
+        controlData->targetWZ = controlData->WZValueSet;
+    }
+
+    // 底盘跟随云台模式
+    else if (totalState.moveMode == CHASSIS_FOLLOW_YAW) {
+
+        // 旋转控制底盘速度方向，保证前进方向是云台方向，有利于运动平稳
+        float sin_yaw = arm_sin_f32(motorData->YawRealAngle);
+        float cos_yaw = arm_cos_f32(motorData->YawRealAngle);
+
+        controlData->targetVX = cos_yaw * controlData->VXValueSet + sin_yaw * controlData->VYValueSet;
+        controlData->targetVY = -sin_yaw * controlData->VXValueSet + cos_yaw * controlData->VYValueSet;
+
+        // 跟随模式下相对角度为零
+        motorData->YawTargetAngle = 0;
+
+#if CHASSIS == OMNI_CHASSIS_NEO
+        controlData->targetWZ = -PID_Angle_Calculate(&controlData->chassisFollowAnglePID, motorData->YawRealAngle,
+                                                     motorData->YawTargetAngle);
+#else
+        controlData->targetWZ = PID_Angle_Calculate(&controlData->chassisFollowAnglePID, motorData->YawRealAngle,
+                                                    motorData->YawTargetAngle);
+#endif
+#
+    }
+
+    // 小陀螺模式
+    if (totalState.moveMode == CHASSIS_GYRO) {
+        if (chassis_controlData->controlData.functionControl.gyroAngleFixFlag == 1) {
+            chassis_gyroAngleFix(controlData, motorData, totalState);
+        }
+        // 旋转控制底盘速度方向，保证前进方向是云台方向，有利于运动平稳
+        float sin_yaw = arm_sin_f32(motorData->YawRealAngle);
+        float cos_yaw = arm_cos_f32(motorData->YawRealAngle);
+
+        controlData->targetVX = cos_yaw * controlData->VXValueSet + sin_yaw * controlData->VYValueSet;
+        controlData->targetVY = -sin_yaw * controlData->VXValueSet + cos_yaw * controlData->VYValueSet;
+
+        controlData->targetWZ = controlData->WZValueSet;
+    } else {
+        // 谐波减速作用
+        if (controlData->WZValueSet > 0.5f) {
+            controlData->targetWZ = controlData->WZValueSet;
+        }
+    }
+}
+
+void chassis_unRoll_control(controlData_t* controlData) {
+    /*急转时候平移速度减少留给移动旋转速度*/
+    if (controlData->targetWZ > 1.0f) {
+        controlData->targetVX *= 0.3f;
+        controlData->targetVY *= 0.3f;
+    }
+}
+
+/*******************************************************************************/
+void chassis_motorSpeed_match(chassisState_t totalState, control_motorData_t* moterDate) {
+    if (totalState.moveState != CHASSIS_GYRO && totalState.movePose == CHASSIS_SLOPE_UP) {
+        // 非小陀螺模式下才能电机速度匹配
+        float loadWheelSpeed;
+        if (totalState.moveState == CHASSIS_MOVE_onlyFront || totalState.moveState == CHASSIS_MOVE_FrontRight ||
+            totalState.moveState == CHASSIS_MOVE_FrontLeft) {
+            /* 向前移动 */
+            loadWheelSpeed = (fabs(moterDate->DriveRealSpeed[2]) + fabs(moterDate->DriveRealSpeed[3])) / 2;
+            moterDate->DriveTargetSpeed[0] = loadWheelSpeed;
+            moterDate->DriveTargetSpeed[1] = -loadWheelSpeed;
+
+        } else if (totalState.moveState == CHASSIS_MOVE_onlyBack) {
+            /* 向后运动 */
+            loadWheelSpeed = (fabs(moterDate->DriveRealSpeed[0]) + fabs(moterDate->DriveRealSpeed[1])) / 2;
+            moterDate->DriveTargetSpeed[2] = loadWheelSpeed;
+            moterDate->DriveTargetSpeed[3] = -loadWheelSpeed;
+
+        } else if (totalState.moveState == CHASSIS_MOVE_onlyRight) {
+            /* 向右运动 */
+            loadWheelSpeed = (fabs(moterDate->DriveRealSpeed[1]) + fabs(moterDate->DriveRealSpeed[2])) / 2;
+            moterDate->DriveTargetSpeed[0] = -loadWheelSpeed;
+            moterDate->DriveTargetSpeed[3] = loadWheelSpeed;
+
+        } else if (totalState.moveState == CHASSIS_MOVE_onlyLeft) {
+            /* 向左运动 */
+            loadWheelSpeed = (fabs(moterDate->DriveRealSpeed[0]) + fabs(moterDate->DriveRealSpeed[3])) / 2;
+            moterDate->DriveTargetSpeed[1] = loadWheelSpeed;
+            moterDate->DriveTargetSpeed[2] = -loadWheelSpeed;
+        }
+    }
+}
+
+/**
+ * @brief 底盘速度计算
+ */
+void omni_motorSpeed_calculate(chassis_controlData_t* chassis_controlData) {
+    control_motorData_t* motorData = &chassis_controlData->control_motorData;
+    controlData_t* controlData     = &chassis_controlData->controlData;
+
+    const float bodyRadius = sqrtf(powf(CHASSIS_WHEEL_X, 2) + powf(CHASSIS_WHEEL_Y, 2)) / 2;
+
+    // M/S
+    float vx_set = controlData->targetVX;
+    float vy_set = controlData->targetVY;
+    // 将转/S换成 M/S
+    float wz_set = controlData->targetWZ * 2 * PI * bodyRadius;
+
+    const float k = 0.7071067811865f; // 2分之根号2
+
+    // 将 M/S 转换成 弧度制/S
+    motorData->DriveTargetSpeed[0] = (k * vx_set - k * vy_set + wz_set) / DRIVE_WHEEL_RADIUS;
+    motorData->DriveTargetSpeed[1] = (-k * vx_set - k * vy_set + wz_set) / DRIVE_WHEEL_RADIUS;
+    motorData->DriveTargetSpeed[2] = (-k * vx_set + k * vy_set + wz_set) / DRIVE_WHEEL_RADIUS;
+    motorData->DriveTargetSpeed[3] = (k * vx_set + k * vy_set + wz_set) / DRIVE_WHEEL_RADIUS;
+    if (controlData->functionControl.speedMatchFlag == 1 &&
+        chassis_controlData->chassisState.moveMode != CHASSIS_GYRO) {
+        chassis_motorSpeed_match(chassis_controlData->chassisState, motorData);
+    }
+}
+
+/**
+ *@brief 舵轮速度计算
+ */
+void rudder_motorSpeed_calculate(chassis_controlData_t* chassis_controlData) {
+    // chassisState_t *totalState = &chassis_controlData->chassisState;
+    control_motorData_t* motorData = &chassis_controlData->control_motorData;
+    controlData_t* controlData     = &chassis_controlData->controlData;
+
+    // 将转/S换成 弧度/S
+    const float chassis_diameter = sqrtf(powf(CHASSIS_WHEEL_X, 2) + powf(CHASSIS_WHEEL_Y, 2));
+
+    const float co_cos = CHASSIS_WHEEL_X / chassis_diameter;
+    const float co_sin = CHASSIS_WHEEL_Y / chassis_diameter;
+    float vx_set       = controlData->targetVX; // M/S
+    float vy_set       = controlData->targetVY;
+    // 转/S ->M/S
+    float wz_set       = controlData->targetWZ * 2 * PI * (chassis_diameter / 2.0f);
+
+    float motor_wheel_speed_x[4];
+    float motor_wheel_speed_y[4];
+    float motor_wheel_speed_temp[4];
+
+    motor_wheel_speed_x[0] = vx_set - wz_set * co_sin;
+    motor_wheel_speed_x[1] = vx_set + wz_set * co_sin;
+    motor_wheel_speed_x[2] = vx_set + wz_set * co_sin;
+    motor_wheel_speed_x[3] = vx_set - wz_set * co_sin;
+
+    motor_wheel_speed_y[0] = vy_set + wz_set * co_cos;
+    motor_wheel_speed_y[1] = vy_set + wz_set * co_cos;
+    motor_wheel_speed_y[2] = vy_set - wz_set * co_cos;
+    motor_wheel_speed_y[3] = vy_set - wz_set * co_cos;
+
+    for (uint8_t i = 0; i < 4; i++) {
+        motorData->RudderTargetAngle[i] = atan2f(-motor_wheel_speed_y[i], motor_wheel_speed_x[i]); // 舵轮的角度
+        arm_sqrt_f32(pow(motor_wheel_speed_y[i], 2) + pow(motor_wheel_speed_x[i], 2),
+                     &motor_wheel_speed_temp[i]); // 求出驱动轮电机的速度
+    }
+    motorData->DriveTargetSpeed[0] = motor_wheel_speed_temp[0] / DRIVE_WHEEL_RADIUS; // M/S->弧度/S
+    motorData->DriveTargetSpeed[1] = -motor_wheel_speed_temp[1] / DRIVE_WHEEL_RADIUS;
+    motorData->DriveTargetSpeed[2] = -motor_wheel_speed_temp[2] / DRIVE_WHEEL_RADIUS;
+    motorData->DriveTargetSpeed[3] = motor_wheel_speed_temp[3] / DRIVE_WHEEL_RADIUS;
+}
+
+/**
+ *@brief 选取优弧而非劣弧，减少舵轮旋转角度
+ */
+void chassis_rudderAngle_selection(control_motorData_t* motorData) {
+    float angle_compare_1, fabs_angle_compare_1;
+    float angle_compare_2, fabs_angle_compare_2;
+
+    for (uint8_t i = 0; i < 4; i++) {
+        angle_compare_1 = motorData->RudderTargetAngle[i];
+
+        if (angle_compare_1 >= 0) {
+            angle_compare_2 = angle_compare_1 - PI;
+        }
+
+        else if (angle_compare_1 < 0) {
+            angle_compare_2 = angle_compare_1 + PI;
+        }
+        fabs_angle_compare_1 = fabs(rad_format(angle_compare_1 - motorData->RudderRealAngle[i]));
+        fabs_angle_compare_2 = fabs(rad_format(angle_compare_2 - motorData->RudderRealAngle[i]));
+
+        if (fabs_angle_compare_1 > fabs_angle_compare_2) // 选最小到达路径
+        {
+            motorData->RudderTargetAngle[i] = angle_compare_2;
+            motorData->DriveTargetSpeed[i] *= -1.0f;
+        }
+    }
+}
+
+/**
+ *@brief 刹车控制
+ */
+// void chassis_brake_control(chassisState_t totalState,controlData_t *controlDate,control_motorData_t
+// *motorData,gOOdbrake_t *gOOdbrake)
+//{
+//     static float motorLastRubberRealAngle[4] = {0};
+//     if (totalState.moveState == CHASSIS_MOVE_onlyFront && totalState.moveFront == CHASSIS_MOVE_REDUCE &&
+//     controlDate->realVX > gOOdbrake->brakeSpeed)
+//		{
+//      // 向前移动，开始减速，并且并未达到取消刹车的速度
+//              gOOdbrake->brakeFlag  = 1;
+//               // 使前方两个6020电机保持开始刹车时的真实角度不变
+//               motorData->RudderTargetAngle[0] = motorLastRubberRealAngle[0];
+//               motorData->RudderTargetAngle[1] = motorLastRubberRealAngle[1];
+//
+//     }else {
+//         gOOdbrake->brakeFlag = 0;
+//         // 非刹车模式下，时刻记录四个电机的真实角度
+//         for (uint8_t i = 0; i < 4; i++) {
+//             motorLastRubberRealAngle[i] = motorData->RudderRealAngle[i];
+//         }
+//     }
+
+//}
+
+/*******************************************************************************/
+/*上下坡重力补偿*/
+
+float debug_pI, debug_rI;
+void chassis_gravityfeedforward(chassis_controlData_t* chassis_controlData) {
+    chassisState_t* chassisState           = &chassis_controlData->chassisState;
+    control_motorData_t* control_motorData = &chassis_controlData->control_motorData;
+    float pitchAngle                       = chassis_controlData->control_imuData.Angle_Y; // 倾斜角度
+    float rollAngle                        = chassis_controlData->control_imuData.Angle_X;
+
+    if (chassisState->movePose != CHASSIS_FAIL && chassisState->moveState == CHASSIS_MOVE_STOP) {
+        // 不在小陀螺的情况下，不在平地的情况下
+        float pI = -int16_constrain(15000 * pitchAngle, -16384, 16384);
+        float rI = int16_constrain(15000 * rollAngle, -16384, 16384);
+
+        debug_pI = pI;
+        debug_rI = rI;
+
+        control_motorData->DriveOutCurrent[0] =
+            int16_constrain(control_motorData->DriveOutCurrent[0] + pI - rI, -16384, 16384);
+        control_motorData->DriveOutCurrent[1] =
+            int16_constrain(control_motorData->DriveOutCurrent[1] - pI - rI, -16384, 16384);
+        control_motorData->DriveOutCurrent[2] =
+            int16_constrain(control_motorData->DriveOutCurrent[2] - pI + rI, -16384, 16384);
+        control_motorData->DriveOutCurrent[3] =
+            int16_constrain(control_motorData->DriveOutCurrent[3] + pI + rI, -16384, 16384);
+    }
+}
+/**
+ *@brief 电机PID控制
+ *
+
+ */
+void chassis_motorPID_control(chassis_controlData_t* chassis_controlData) {
+    control_motorData_t* motorData = &chassis_controlData->control_motorData;
+    controlData_t* controlData     = &chassis_controlData->controlData;
+    if (chassis_controlData->chassisState.moveMode == CHASSIS_ZERO_FORCE) {
+        PID_Clear(&controlData->chassisFollowAnglePID);
+        for (uint8_t i = 0; i < 4; i++) {
+            PID_Clear(&controlData->motorDriveSpeedPID[i]);
+            PID_Clear(&controlData->motorRudderAnglePID[i]);
+            PID_Clear(&controlData->motorRudderSpeedPID[i]);
+            motorData->DriveOutCurrent[i]  = 0;
+            motorData->RudderOutCurrent[i] = 0;
+        }
+    } else {
+        for (uint8_t i = 0; i < 4; i++) {
+            // 计算PID
+            motorData->RudderTargetSpeed[i] = PID_Angle_Calculate(
+                &controlData->motorRudderAnglePID[i], motorData->RudderRealAngle[i], motorData->RudderTargetAngle[i]);
+
+            motorData->RudderOutCurrent[i] = PID_Calculate(
+                &controlData->motorRudderSpeedPID[i], motorData->RudderRealSpeed[i], motorData->RudderTargetSpeed[i]);
+
+            motorData->DriveOutCurrent[i] = PID_Calculate(&controlData->motorDriveSpeedPID[i],
+                                                          motorData->DriveRealSpeed[i], motorData->DriveTargetSpeed[i]);
+        }
+        if (chassis_controlData->controlData.functionControl.gravityfeedforwardFlag == 1) {
+            chassis_gravityfeedforward(chassis_controlData);
+        }
+    }
+}
+
+void chassis_omni_control(chassis_controlData_t* chassis_controlData) {
+    // 1. 更新底盘状态指示
+    chassis_state_update(chassis_controlData);
+
+    // 2. 获取底盘当前速度
+    omni_realSpeed_get(chassis_controlData);
+
+    // 3. 根据遥控器指令设置底盘目标速度
+    chassis_targetSpeed_get(chassis_controlData);
+
+    // 4. 将遥控器的云台坐标系速度转换为底盘坐标系速度
+    chassis_targetSpeed_set(chassis_controlData);
+
+    // 5. 电机转速解算
+    omni_motorSpeed_calculate(chassis_controlData);
+
+    // 6. 根据PID计算电机输出电流
+    chassis_motorPID_control(chassis_controlData);
+
+    // 7. 设置功率斜波加速
+    chassis_targetpower_set(chassis_controlData);
+}
+void chassis_rudder_control(chassis_controlData_t* chassis_controlData) {
+
+    chassis_state_update(chassis_controlData);
+
+    rudder_realSpeed_get(chassis_controlData);
+
+    chassis_targetSpeed_get(chassis_controlData);
+
+    chassis_targetSpeed_set(chassis_controlData);
+
+    rudder_motorSpeed_calculate(chassis_controlData);
+
+    chassis_rudderAngle_selection(&chassis_controlData->control_motorData); // 优劣弧选择
+
+    chassis_motorPID_control(chassis_controlData);
+
+    chassis_targetpower_set(chassis_controlData);
+}
